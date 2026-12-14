@@ -140,6 +140,19 @@ jobs:
       version: ${{ steps.version.outputs.version }}
 
     steps:
+      # A cancelled job can leave its kas container running in this workspace,
+      # and the runner runs one job at a time, so any such container is stale.
+      - name: Stop leftover kas containers and clear stale bitbake locks
+        run: |
+          for c in $(docker ps -q); do
+            if docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$c" | grep -qxF "$GITHUB_WORKSPACE"; then
+              echo "Stopping kas container $c"
+              docker kill "$c" >/dev/null || true
+            fi
+          done
+          # bitbake trusts a dead server's lock if its PID exists in the new container
+          rm -f -- build/bitbake.lock build/bitbake.sock build/hashserve.sock
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -278,6 +291,16 @@ jobs:
           kas-container --ssh-dir ~/.ssh/ \
             --runtime-args "-e IMDT_DISTRO_VERSION=${IMDT_DISTRO_VERSION} -e META_IMDT_LAYER_VERSION=${META_IMDT_LAYER_VERSION}" \
             build --update "${KAS_CONFIG}"
+
+      - name: Stop the kas container of a cancelled build
+        if: cancelled()
+        run: |
+          for c in $(docker ps -q); do
+            if docker inspect -f '{{range .Mounts}}{{println .Source}}{{end}}' "$c" | grep -qxF "$GITHUB_WORKSPACE"; then
+              echo "Stopping kas container $c"
+              docker kill "$c" >/dev/null || true
+            fi
+          done
 
       # Tag builds pack too, unless release-files picks the release assets.
       - name: Compress build artifacts
